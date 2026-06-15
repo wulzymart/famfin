@@ -1,0 +1,91 @@
+version: "3.9"
+
+services:
+  backend:
+    build:
+      context: ./backend
+      dockerfile: Dockerfile
+    container_name: famfin-backend
+    ports:
+      - "8000:8000"
+    env_file:
+      - .env
+    volumes:
+      - ./data:/data
+      - ./backend:/app
+    depends_on:
+      ollama:
+        condition: service_healthy
+      ollama-pull:
+        condition: service_completed_successfully
+    restart: unless-stopped
+    networks:
+      - famfin-net
+
+  frontend:
+    build:
+      context: ./frontend
+      dockerfile: Dockerfile
+    container_name: famfin-frontend
+    ports:
+      - "3000:80"
+    depends_on:
+      backend:
+        condition: service_started
+    restart: unless-stopped
+    networks:
+      - famfin-net
+
+  ollama:
+    image: ollama/ollama:latest
+    container_name: famfin-ollama
+    ports:
+      - "11434:11434"
+    volumes:
+      - ollama-data:/root/.ollama
+    restart: unless-stopped
+    networks:
+      - famfin-net
+    healthcheck:
+      test: ["CMD", "ollama", "list"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+      start_period: 30s
+
+  ollama-pull:
+    image: ollama/ollama:latest
+    container_name: famfin-ollama-pull
+    depends_on:
+      ollama:
+        condition: service_healthy
+    entrypoint: /bin/sh
+    command: >
+      -c "/bin/ollama pull llama3.2 && /bin/ollama pull llava"
+    volumes:
+      - ollama-data:/root/.ollama
+    networks:
+      - famfin-net
+    restart: "no"
+
+  backup:
+    image: alpine:3.19
+    container_name: famfin-backup
+    depends_on:
+      - backend
+    volumes:
+      - ./data:/data
+      - ./backup-scripts:/backup-scripts:ro
+    entrypoint: /bin/sh
+    command: >
+      -c "echo '0 2 * * * /backup-scripts/backup.sh' | crontab - && crond -f -l 2"
+    restart: unless-stopped
+    networks:
+      - famfin-net
+
+volumes:
+  ollama-data:
+
+networks:
+  famfin-net:
+    driver: bridge
